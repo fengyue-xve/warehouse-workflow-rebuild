@@ -83,7 +83,7 @@ The <code>inventory</code> table stores the latest successful facts. <code>sync_
 
 The Python layer only advertises <code>query_inventory</code>, <code>query_product</code>, <code>query_run</code> and <code>query_readiness</code>. Java validates the same allow-list and argument shape. Chat output is accompanied by tool evidence and stop state; an answer without evidence cannot claim inventory or execution facts.
 
-The model never receives the preview token. The workbench requires an explicit operator confirmation after the card is displayed. Viewer sessions can inspect facts and history but cannot preview or execute a write.
+Sensitive-intent preview runs before model dispatch. The card includes a confirmation token for operators, who must confirm through the workbench. Viewers can inspect the read-only summary, facts and history.
 
 ## Local verification
 

@@ -10,6 +10,8 @@ const message = ref('查询库存'), messages = ref([]), tab = ref('workflow')
 const operator = computed(() => session.value?.role === 'operator')
 const scenarios = { normal: '正常导出', empty: '空导出', stale: '过期数据', duplicate: '重复 SKU', spike: '总量异常', unavailable: '导出失败' }
 const statuses = { RUNNING: '运行中', SUCCEEDED: '已完成', FAILED: '失败，需核对' }
+const chatLabels = { rule: '规则查询', model: '真实模型', fallback: '查询提示', intercepted: '写意图已拦截' }
+const modelFallbackLabels = { model_not_configured: '模型未配置', model_error: '模型服务暂不可用' }
 
 async function api(path, body) {
   const response = await fetch(path, { method: body === undefined ? 'GET' : 'POST', headers: {
@@ -51,10 +53,16 @@ function retry(run, nextMode) {
   reason.value = nextMode === 'RETRY' ? '核对拒写原因后，重新取得正常导出' : '人工确认需要重新核对库存'
   tab.value = 'workflow'; invalidate(); window.scrollTo({ top: 0, behavior: 'smooth' })
 }
-async function ask() { if (!message.value.trim()) return; await work(async () => {
-  const text = message.value.trim(); messages.value.push({ role: 'user', text }); message.value = ''
-  const result = await api('/api/chat', { message: text }); messages.value.push({ role: 'assistant', ...result })
-}) }
+async function ask(question, clearDraft = false) {
+  const text = question.trim()
+  if (!text) return
+  await work(async () => {
+    messages.value.push({ role: 'user', text })
+    if (clearDraft) message.value = ''
+    const result = await api('/api/chat', { message: text })
+    messages.value.push({ role: 'assistant', ...result })
+  })
+}
 async function carryPreview(card) { await work(async () => {
   if (!operator.value || !card.canConfirm || !card.preview?.previewToken) throw new Error('当前身份没有确认凭证，请使用 operator 核验。')
   await refresh()
@@ -137,9 +145,17 @@ onMounted(() => { if (session.value) work(refresh) })
         </template>
         <section v-else class="card assistant"><span class="eyebrow">EVIDENCE-BASED ASSISTANT</span><h2>查询助手</h2><p>固定查询命令直接读取业务工具；开放式问题仅在配置真实模型后启用。</p>
           <div class="quick"><button v-for="text in ['查询库存', '查询商品', '任务记录', '数据就绪']" :key="text" class="secondary" @click="message = text">{{ text }}</button></div>
-          <div v-if="!messages.length" class="chat-empty"><span class="chat-empty-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-2 2V11.5A8.5 8.5 0 0 1 10.5 3h2a8.5 8.5 0 0 1 8.5 8.5Z"/><path d="M7 10h9M7 14h6"/></svg></span><h3>从一个业务问题开始</h3><p>查询库存、商品或任务，展开工具证据核对每个结论。</p></div><article v-for="(item, i) in messages" :key="i" :class="['message', item.role]"><small>{{ item.role === 'user' ? '你' : ({ rule: '规则查询', model: '真实模型', fallback: '降级提示', intercepted: '写意图已拦截' }[item.mode]) }}</small><p>{{ item.text || item.reply }}</p>
-            <p v-if="item.routing" class="footnote">模型调用 {{ item.routing.modelCalls }} / {{ item.routing.maxRounds }} 轮 · {{ item.routing.modelCalls === 0 ? '固定路由，0 Token' : '真实调用，Token用量未统计' }}</p><div v-if="item.previewCard" class="preview-card" data-test="assistant-preview-card"><h3>只读预检差异与凭证卡片</h3><p>业务日 {{ item.previewCard.preview.businessDate }} · 版本 {{ item.previewCard.preview.revision }}</p><p class="digest">SHA-256：{{ item.previewCard.preview.sourceDigest }}</p><p v-for="change in item.previewCard.preview.changes" :key="change.sku">{{ change.label }}：{{ change.before }} → {{ change.after }}</p><p v-if="!item.previewCard.preview.changes.length">数量没有变化，仍需人工核对日期与来源。</p><p>凭证有效 {{ item.previewCard.preview.expiresInSeconds }} 秒；尚未执行。</p><button v-if="item.previewCard.canConfirm && operator" :disabled="busy" @click="carryPreview(item.previewCard)">带入预检确认区</button><p v-else>viewer仅能核对差异，不获得确认凭证。</p></div><details v-if="item.evidence?.length"><summary>查看本次工具证据</summary><pre>{{ JSON.stringify(item.evidence, null, 2) }}</pre></details></article>
-          <form class="chat-input" @submit.prevent="ask"><input v-model="message" maxlength="2000" aria-label="查询问题" placeholder="例如：查询库存 DEMO-CUP-01"><button :disabled="busy">查询</button></form>
+          <div v-if="!messages.length" class="chat-empty"><span class="chat-empty-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-2 2V11.5A8.5 8.5 0 0 1 10.5 3h2a8.5 8.5 0 0 1 8.5 8.5Z"/><path d="M7 10h9M7 14h6"/></svg></span><h3>从一个业务问题开始</h3><p>查询库存、商品或任务，展开工具证据核对每个结论。</p></div>
+          <article v-for="(item, i) in messages" :key="i" :class="['message', item.role]">
+            <small>{{ item.role === 'user' ? '你' : modelFallbackLabels[item.stopReason] || chatLabels[item.mode] }}</small>
+            <div v-if="modelFallbackLabels[item.stopReason]" class="quick">
+              <button type="button" class="secondary" :disabled="busy" @click="ask('查询库存')">查询库存</button>
+              <button type="button" class="secondary" :disabled="busy" @click="ask('任务记录')">任务记录</button>
+            </div>
+            <p v-else>{{ item.text || item.reply }}</p>
+            <p v-if="item.routing && !modelFallbackLabels[item.stopReason]" class="footnote">模型调用 {{ item.routing.modelCalls }} / {{ item.routing.maxRounds }} 轮 · {{ item.routing.modelCalls === 0 ? '固定路由，0 Token' : '真实调用，Token用量未统计' }}</p><div v-if="item.previewCard" class="preview-card" data-test="assistant-preview-card"><h3>只读预检差异与凭证卡片</h3><p>业务日 {{ item.previewCard.preview.businessDate }} · 版本 {{ item.previewCard.preview.revision }}</p><p class="digest">SHA-256：{{ item.previewCard.preview.sourceDigest }}</p><p v-for="change in item.previewCard.preview.changes" :key="change.sku">{{ change.label }}：{{ change.before }} → {{ change.after }}</p><p v-if="!item.previewCard.preview.changes.length">数量没有变化，仍需人工核对日期与来源。</p><p>凭证有效 {{ item.previewCard.preview.expiresInSeconds }} 秒；尚未执行。</p><button v-if="item.previewCard.canConfirm && operator" :disabled="busy" @click="carryPreview(item.previewCard)">带入预检确认区</button><p v-else>viewer仅能核对差异，不获得确认凭证。</p></div><details v-if="item.evidence?.length"><summary>查看本次工具证据</summary><pre>{{ JSON.stringify(item.evidence, null, 2) }}</pre></details>
+          </article>
+          <form class="chat-input" @submit.prevent="ask(message, true)"><input v-model="message" maxlength="2000" aria-label="查询问题" placeholder="例如：查询库存 DEMO-CUP-01"><button :disabled="busy">查询</button></form>
           <p class="footnote">聊天中输入“确认同步”不会触发写入。实际执行只允许在操作员工作台进行。</p>
         </section>
       </template>

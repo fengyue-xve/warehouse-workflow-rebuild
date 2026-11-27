@@ -2,22 +2,24 @@
 
 ## 1. 项目定位与核心架构
 
-Warehouse Workflow Rebuild 将库存采集、库管问答、敏感意图预检、人工确认和确定性写入组织成一条可追踪的库存作业链路。Java 主服务负责身份、任务状态和业务数据写入，Python 服务承接采集与 Agent 编排，Vue 3 工作台提供人工核验入口。
+Warehouse Workflow Rebuild 是库存作业链的本地合成演示，覆盖导出、库管问答、写入预检、人工确认和失败恢复。浏览器只访问 Java 服务。Java 负责身份、任务状态、库存和审计，Python 提供合成导出与查询编排，Vue 工作台提供人工核验入口。
 
 ~~~mermaid
 flowchart LR
-  U[库管消息] --> R[FastAPI 双层路由]
+  W[Vue 工作台] -->|会话和人工确认| J[Java API 状态机与事务]
+  J -->|聊天和合成导出| R[Python FastAPI]
   R -->|固定规则| T[只读工具]
-  R -->|自然语言| L[最多 5 轮 Function Calling]
-  R -->|敏感写意图| P[Java 只读预检]
-  P --> C[差异摘要 / SHA-256 / 5 分钟凭证]
-  C --> W[Vue 工作台人工确认]
-  W --> J[Java 状态机与事务]
-  J --> DB[(业务数据库)]
-  X[采集与文件生成] --> J
+  R -->|开放问题| L[最多 5 轮 Function Calling]
+  L --> T
+  T -->|携带用户权限| J
+  R -->|写意图| P[Java 预检和差异摘要]
+  P -->|操作员凭证| W
+  J --> DB[(文件型 H2)]
 ~~~
 
 本仓库采用 MIT License，根目录 <code>LICENSE</code> 和原始版权声明保持不变。
+
+技术栈为 Vue 3/Vite、Java 21/Spring Boot 3.3/JDBC、Python/FastAPI/httpx 和文件型 H2。四个固定只读查询取数与人工确认由 Java 服务提供。模型未配置或调用失败时，页面展示具体状态，并提供查询库存和任务记录入口。
 
 ## 2. 核心 AI Agent 与受控工程特性
 
@@ -58,29 +60,37 @@ flowchart LR
 | Java API、角色边界与预检入口 | [java-app/src/main/java/dev/portfolio/warehouse/Api.java](java-app/src/main/java/dev/portfolio/warehouse/Api.java) |
 | 预检摘要、SHA-256、状态机、事务与重置 | [java-app/src/main/java/dev/portfolio/warehouse/Workflow.java](java-app/src/main/java/dev/portfolio/warehouse/Workflow.java) |
 | 会话 JWT、operator/viewer 权限 | [java-app/src/main/java/dev/portfolio/warehouse/Auth.java](java-app/src/main/java/dev/portfolio/warehouse/Auth.java) |
-| Python ↔ Java 只读工具桥 | [java-app/src/main/java/dev/portfolio/warehouse/ExportGateway.java](java-app/src/main/java/dev/portfolio/warehouse/ExportGateway.java) |
+| Java 调用 Python 合成导出 | [java-app/src/main/java/dev/portfolio/warehouse/ExportGateway.java](java-app/src/main/java/dev/portfolio/warehouse/ExportGateway.java) |
 | Vue 3 工作台与预检带入 | [web-app/src/App.vue](web-app/src/App.vue) |
 | 数据表、唯一任务键与审计模型 | [java-app/src/main/resources/schema.sql](java-app/src/main/resources/schema.sql) |
 | 跨服务回归与浏览器验收 | [scripts/verify.py](scripts/verify.py)、[scripts/e2e.py](scripts/e2e.py)、[scripts/agent-upgrade-browser.py](scripts/agent-upgrade-browser.py) |
 
 ## 6. 本地快速启动与自动化验证命令
 
+准备 JDK 21、Maven、Node.js/npm 和 Python。从仓库根目录启动，先构建 Vue，Maven 再把其产物打进 Java JAR。
+
 ~~~powershell
 python -m venv .venv
-.\\.venv\\Scripts\\Activate.ps1
-pip install -r fastapi-service/requirements.txt
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r fastapi-service/requirements.txt
 npm --prefix web-app ci
 npm --prefix web-app run build
 mvn -f java-app/pom.xml package
-.\\scripts\\start.ps1
+.\scripts\start.ps1
 ~~~
 
+默认浏览器入口为 <code>http://127.0.0.1:18080</code>，FastAPI 监听本机 <code>18081</code>。使用工作台的 operator/viewer 角色体验确认与只读链路，停止服务后保留默认的 H2 数据文件 <code>runtime/warehouse.mv.db</code>。需要试用开放问题时，在启动进程环境中设置 <code>LLM_API_KEY</code>，并按模型服务设置 <code>LLM_BASE_URL</code> 和 <code>LLM_MODEL</code>。固定查询无需模型。
+
+浏览器测试使用 Python Playwright。首次执行前安装 Playwright 和 Chromium，浏览器测试在演示服务启动后运行。
+
 ~~~powershell
+python -m pip install playwright
+python -m playwright install chromium
 python scripts/check_public.py
 python scripts/verify.py
 python scripts/browser_smoke.py
 python scripts/agent-upgrade-browser.py
-.\\scripts\\stop.ps1
+.\scripts\stop.ps1
 ~~~
 
-服务启动后访问 <code>http://127.0.0.1:18080</code>，使用工作台的 operator/viewer 角色体验确认与只读链路。完整设计见 [docs/architecture.md](docs/architecture.md)。
+完整设计见 [docs/architecture.md](docs/architecture.md)。
